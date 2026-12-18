@@ -24,7 +24,33 @@ let gasStations = [];
 let cafes = [];
 let placesLoading = false;
 
+function showMapError(message) {
+    const mapDiv = document.getElementById('map');
+    mapDiv.innerHTML = '';
+    mapDiv.style.display = 'flex';
+    mapDiv.style.alignItems = 'center';
+    mapDiv.style.justifyContent = 'center';
+    mapDiv.style.textAlign = 'center';
+    mapDiv.style.padding = '10px';
+    mapDiv.style.boxSizing = 'border-box';
+    mapDiv.style.background = '#fdecea';
+    mapDiv.style.color = '#b71c1c';
+    mapDiv.textContent = 'Map could not be loaded: ' + message + '. Please reload the page.';
+}
+
 function initMap() {
+    if (typeof L === 'undefined') {
+        showMapError('map library not loaded');
+        return;
+    }
+    try {
+        createMap();
+    } catch (error) {
+        showMapError(error.message);
+    }
+}
+
+function createMap() {
     const astana = [51.169392, 71.449074];
     map = L.map('map').setView(astana, 12);
 
