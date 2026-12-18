@@ -40,14 +40,8 @@ function clearMarkers() {
         marker.setMap(null);
     }
     markers = [];
-    for (let station of gasStations) {
-        station.setMap(null);
-    }
-    gasStations = [];
-    for (let cafe of cafes) {
-        cafe.setMap(null);
-    }
-    cafes = [];
+    clearPlaceMarkers(gasStations);
+    clearPlaceMarkers(cafes);
     directionsRenderer.set('directions', null);
     document.getElementById('route-details').style.display = 'none';
     document.getElementById('places-details').style.display = 'none';
@@ -76,17 +70,40 @@ function calculateRoute() {
     });
 }
 
+// Максимальное расстояние от маршрута до места (в метрах)
+const MAX_DISTANCE_FROM_ROUTE = 2000;
+
+function clearPlaceMarkers(collection) {
+    for (let item of collection) {
+        item.marker.setMap(null);
+    }
+    collection.length = 0;
+}
+
 function showNearbyPlaces() {
     const path = directionsRenderer.getDirections().routes[0].overview_path;
     const bounds = new google.maps.LatLngBounds();
     for (let i = 0; i < path.length; i++) {
         bounds.extend(path[i]);
     }
-    searchPlaces(bounds, 'gas_station', gasStations);
-    searchPlaces(bounds, 'cafe', cafes);
+    clearPlaceMarkers(gasStations);
+    clearPlaceMarkers(cafes);
+    searchPlaces(bounds, path, 'gas_station', gasStations);
+    searchPlaces(bounds, path, 'cafe', cafes);
 }
 
-function searchPlaces(bounds, type, collection) {
+function distanceToRoute(location, path) {
+    let min = Infinity;
+    for (let point of path) {
+        const d = google.maps.geometry.spherical.computeDistanceBetween(location, point);
+        if (d < min) {
+            min = d;
+        }
+    }
+    return min;
+}
+
+function searchPlaces(bounds, path, type, collection) {
     const service = new google.maps.places.PlacesService(map);
     service.nearbySearch({
         bounds: bounds,
@@ -94,14 +111,18 @@ function searchPlaces(bounds, type, collection) {
     }, (results, status) => {
         if (status === google.maps.places.PlacesServiceStatus.OK) {
             for (let place of results) {
-                if (google.maps.geometry.spherical.computeDistanceBetween(place.geometry.location, map.getCenter()) <= 2000) {
+                if (distanceToRoute(place.geometry.location, path) <= MAX_DISTANCE_FROM_ROUTE) {
                     const marker = new google.maps.Marker({
                         map: map,
                         position: place.geometry.location,
                         title: place.name
                     });
-                    collection.push(marker);
-                    addToPlacesList(place);
+                    collection.push({
+                        marker: marker,
+                        name: place.name,
+                        vicinity: place.vicinity || '',
+                        location: place.geometry.location
+                    });
                 }
             }
         }
@@ -111,8 +132,27 @@ function searchPlaces(bounds, type, collection) {
 function addToPlacesList(place) {
     const placesList = document.getElementById('places-list');
     const li = document.createElement('li');
-    li.textContent = `${place.name} (${place.vicinity}) - ${google.maps.geometry.spherical.computeDistanceBetween(place.geometry.location, markers[0].getPosition()).toFixed(2)} km`;
+    const meters = google.maps.geometry.spherical.computeDistanceBetween(place.location, markers[0].getPosition());
+    const km = (meters / 1000).toFixed(2);
+    li.textContent = place.vicinity
+        ? `${place.name} (${place.vicinity}) - ${km} km`
+        : `${place.name} - ${km} km`;
     placesList.appendChild(li);
+}
+
+function showPlacesList(collection, emptyMessage) {
+    document.getElementById('places-details').style.display = 'block';
+    const placesList = document.getElementById('places-list');
+    placesList.innerHTML = '';
+    if (collection.length === 0 || markers.length === 0) {
+        const li = document.createElement('li');
+        li.textContent = emptyMessage;
+        placesList.appendChild(li);
+        return;
+    }
+    for (let place of collection) {
+        addToPlacesList(place);
+    }
 }
 
 function closeRouteDetails() {
@@ -124,17 +164,9 @@ function closePlacesDetails() {
 }
 
 function showGasStations() {
-    document.getElementById('places-details').style.display = 'block';
-    document.getElementById('places-list').innerHTML = '';
-    for (let station of gasStations) {
-        addToPlacesList({ name: station.title, vicinity: '', geometry: { location: station.position } });
-    }
+    showPlacesList(gasStations, 'No gas stations found. Build a route first.');
 }
 
 function showCafes() {
-    document.getElementById('places-details').style.display = 'block';
-    document.getElementById('places-list').innerHTML = '';
-    for (let cafe of cafes) {
-        addToPlacesList({ name: cafe.title, vicinity: '', geometry: { location: cafe.position } });
-    }
+    showPlacesList(cafes, 'No cafes found. Build a route first.');
 }
