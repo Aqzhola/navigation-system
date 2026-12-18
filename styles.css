@@ -398,28 +398,6 @@ button svg {
     margin-top: 4px;
 }
 
-.fare {
-    border: none;
-    background: var(--chip);
-    border-radius: 14px;
-    padding: 10px 14px;
-    text-align: right;
-    min-width: 110px;
-}
-
-.fare-label {
-    display: block;
-    font-size: 12px;
-    color: var(--muted);
-}
-
-.fare-value {
-    display: block;
-    font-size: 22px;
-    font-weight: 800;
-    white-space: nowrap;
-}
-
 .chips {
     display: flex;
     gap: 8px;
@@ -556,59 +534,6 @@ button svg {
 
 .places li {
     cursor: pointer;
-}
-
-/* ---------- Dialog ---------- */
-
-.dialog {
-    border: none;
-    border-radius: 20px;
-    padding: 20px;
-    width: min(92vw, 380px);
-    background: var(--card);
-    color: var(--text);
-    box-shadow: var(--shadow);
-}
-
-.dialog::backdrop {
-    background: rgba(15, 23, 42, 0.5);
-}
-
-.dialog h2 {
-    margin: 0 0 4px;
-}
-
-.dialog-note {
-    color: var(--muted);
-    font-size: 14px;
-    margin: 0 0 12px;
-}
-
-.dialog label {
-    display: block;
-    font-size: 14px;
-    color: var(--muted);
-    margin-bottom: 10px;
-}
-
-.dialog input {
-    display: block;
-    width: 100%;
-    margin-top: 4px;
-    height: 46px;
-    border-radius: 12px;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    color: var(--text);
-    padding: 0 12px;
-    font-size: 17px;
-}
-
-.dialog-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    margin-top: 14px;
 }
 
 /* ---------- Toast ---------- */

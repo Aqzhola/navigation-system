@@ -25,8 +25,6 @@ const POI_TYPES = [
     { id: 'parking', label: 'Парковка', icon: '🅿️', filter: '["amenity"="parking"]["access"!~"private|no"]', fallback: 'Парковка' }
 ];
 
-const DEFAULT_TARIFF = { base: 500, km: 100, min: 15, minimum: 700 };
-
 const state = {
     map: null,
     points: { a: null, b: null },     // { latlng, label, marker }
@@ -103,8 +101,6 @@ function initUi() {
         $('navi-menu').hidden = !$('navi-menu').hidden;
         updateSheetHeight();
     });
-    $('fare-btn').addEventListener('click', openTariff);
-    $('tariff-dialog').addEventListener('close', onTariffClose);
     $('sheet-handle').addEventListener('click', () => {
         $('sheet').classList.toggle('collapsed');
         updateSheetHeight();
@@ -446,7 +442,7 @@ function choosePlace(kind, feature) {
     hideSuggestions();
     document.activeElement.blur();
     if (kind === 'b' && !state.points.a) {
-        // Taxi drivers usually start from where they are
+        // Most trips start from where you are
         state.map.flyTo(latlng, 15, { duration: 0.6 });
         useMyLocationAs('a');
         return;
@@ -533,7 +529,7 @@ function buildRoute() {
             renderSteps(route);
             showSheet('route');
             fitRoute();
-            // Gas stations are what drivers need most: start loading them right away
+            // Gas stations are needed most often: start loading them right away
             loadPoi(POI_TYPES[0], true);
         })
         .catch(() => {
@@ -599,68 +595,18 @@ function formatClock(date) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Summary and fare                                                   */
+/* Summary                                                            */
 /* ------------------------------------------------------------------ */
-
-function loadTariff() {
-    try {
-        const saved = JSON.parse(localStorage.getItem('tariff'));
-        if (saved && typeof saved === 'object') {
-            return Object.assign({}, DEFAULT_TARIFF, saved);
-        }
-    } catch (error) {
-        // ignore broken storage
-    }
-    return Object.assign({}, DEFAULT_TARIFF);
-}
-
-function calculateFare(route) {
-    const t = loadTariff();
-    const raw = t.base + (route.distance / 1000) * t.km + (route.duration / 60) * t.min;
-    const fare = Math.max(raw, t.minimum);
-    return Math.round(fare / 10) * 10;
-}
 
 function renderSummary(route) {
     $('sum-time').textContent = formatDuration(route.duration);
     $('sum-dist').textContent = formatDistance(route.distance);
     $('sum-arrival').textContent = formatClock(new Date(Date.now() + route.duration * 1000));
-    $('sum-fare').textContent = `≈ ${numberFormat.format(calculateFare(route))} ₸`;
 
     const a = state.points.a.latlng;
     const b = state.points.b.latlng;
     $('navi-yandex').href = `yandexnavi://build_route_on_map?lat_from=${a.lat}&lon_from=${a.lng}&lat_to=${b.lat}&lon_to=${b.lng}`;
     $('navi-google').href = `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=driving`;
-}
-
-function openTariff() {
-    const t = loadTariff();
-    $('tariff-base').value = t.base;
-    $('tariff-km').value = t.km;
-    $('tariff-min').value = t.min;
-    $('tariff-minimum').value = t.minimum;
-    $('tariff-dialog').showModal();
-}
-
-function onTariffClose() {
-    if ($('tariff-dialog').returnValue !== 'save') {
-        return;
-    }
-    const read = (id, fallback) => {
-        const value = parseFloat($(id).value);
-        return Number.isFinite(value) && value >= 0 ? value : fallback;
-    };
-    const tariff = {
-        base: read('tariff-base', DEFAULT_TARIFF.base),
-        km: read('tariff-km', DEFAULT_TARIFF.km),
-        min: read('tariff-min', DEFAULT_TARIFF.min),
-        minimum: read('tariff-minimum', DEFAULT_TARIFF.minimum)
-    };
-    localStorage.setItem('tariff', JSON.stringify(tariff));
-    if (state.route) {
-        renderSummary(state.route);
-    }
-    toast('Тариф сохранён');
 }
 
 /* ------------------------------------------------------------------ */
@@ -696,7 +642,7 @@ function describeStep(step) {
     const mod = MODIFIERS[m.modifier] || '';
     switch (m.type) {
         case 'depart':
-            return { icon: '🚕', text: name ? `Начните движение по ${name}` : 'Начните движение' };
+            return { icon: '📍', text: name ? `Начните движение по ${name}` : 'Начните движение' };
         case 'arrive':
             return { icon: '🏁', text: 'Вы на месте' };
         case 'roundabout':
