@@ -14,6 +14,14 @@ const OVERPASS_URLS = [
 ];
 
 const ASTANA = [51.169392, 71.449074];
+
+// Places bundled with the app (from OpenStreetMap) so they show instantly.
+// Outside these areas places are requested from Overpass.
+const LOCAL_AREAS = [
+    { id: 'astana', bbox: [50.95, 71.15, 51.32, 71.75], file: 'data/places-astana.json?v=1' },
+    { id: 'almaty', bbox: [43.10, 76.70, 43.42, 77.15], file: 'data/places-almaty.json?v=1' }
+];
+const localData = {};
 const MAX_DISTANCE_FROM_ROUTE = 1500;   // metres
 const MAX_PLACES_SHOWN = 60;            // per category, nearest first
 
@@ -53,6 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
         initMap();
         initUi();
         tryAutoLocate();
+        setTimeout(preloadLocalPlaces, 1500);
     } catch (error) {
         showFatal('Не удалось загрузить карту: ' + error.message + '. Обновите страницу.');
     }
@@ -350,9 +359,23 @@ function setupSearch(input, kind) {
     });
 }
 
-// Retries a request when the connection drops (free servers are sometimes flaky)
-function fetchJsonRetry(url, options, retries) {
-    return fetch(url, options)
+// Retries a request when the connection drops or hangs (free servers are sometimes flaky)
+function fetchJsonRetry(url, options, retries, timeoutMs) {
+    const controller = new AbortController();
+    const outer = options && options.signal;
+    if (outer) {
+        if (outer.aborted) {
+            controller.abort();
+        }
+        outer.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+    let timedOut = false;
+    const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+    }, timeoutMs || 4000);
+
+    return fetch(url, Object.assign({}, options, { signal: controller.signal }))
         .then((response) => {
             if (!response.ok) {
                 throw new Error('HTTP ' + response.status);
@@ -360,12 +383,16 @@ function fetchJsonRetry(url, options, retries) {
             return response.json();
         })
         .catch((error) => {
-            if (error.name === 'AbortError' || retries <= 0) {
+            const cancelled = outer && outer.aborted;
+            if (cancelled || retries <= 0) {
                 throw error;
             }
-            return new Promise((resolve) => setTimeout(resolve, 300))
-                .then(() => fetchJsonRetry(url, options, retries - 1));
-        });
+            if (error.name === 'AbortError' && !timedOut) {
+                throw error;
+            }
+            return fetchJsonRetry(url, options, retries - 1, timeoutMs);
+        })
+        .finally(() => clearTimeout(timer));
 }
 
 function placeTitle(props) {
@@ -389,7 +416,7 @@ function searchAddress(text, kind, pickFirst) {
     const center = state.map.getCenter();
     const url = `${GEOCODER_URL}?q=${encodeURIComponent(text)}&limit=6&lat=${center.lat.toFixed(4)}&lon=${center.lng.toFixed(4)}`;
 
-    fetchJsonRetry(url, { signal: searchController.signal }, 2)
+    fetchJsonRetry(url, { signal: searchController.signal }, 2, 3000)
         .then((data) => {
             const features = (data.features || []).filter((f) => f.geometry && f.geometry.coordinates);
             if (pickFirst && features.length) {
@@ -453,7 +480,7 @@ function choosePlace(kind, feature) {
 }
 
 function reverseGeocode(kind, latlng) {
-    fetchJsonRetry(`${REVERSE_URL}?lat=${latlng.lat.toFixed(6)}&lon=${latlng.lng.toFixed(6)}&limit=1`, {}, 1)
+    fetchJsonRetry(`${REVERSE_URL}?lat=${latlng.lat.toFixed(6)}&lon=${latlng.lng.toFixed(6)}&limit=1`, {}, 1, 3000)
         .then((data) => {
             const feature = data.features && data.features[0];
             const point = state.points[kind];
@@ -504,7 +531,7 @@ function buildRoute() {
     const url = `${OSRM_URL}${a.latlng.lng},${a.latlng.lat};${b.latlng.lng},${b.latlng.lat}` +
         '?overview=full&geometries=geojson&steps=true';
 
-    fetchJsonRetry(url, {}, 2)
+    fetchJsonRetry(url, {}, 2, 8000)
         .then((data) => {
             if (requestId !== state.routeRequest) {
                 return;
@@ -828,26 +855,114 @@ function anyOf(promises) {
     });
 }
 
+const PROJECT_ZOOM = 17;
+
+// Route points in pixel coordinates, computed once per route
+function projectedPath() {
+    if (state.projectedFor !== state.path) {
+        state.projected = state.path.map((point) => state.map.project(point, PROJECT_ZOOM));
+        state.projectedFor = state.path;
+    }
+    return state.projected;
+}
+
 // Shortest distance (metres) from a point to the route line
 function distanceToRoute(latlng) {
-    const map = state.map;
-    const zoom = 17;
-    const p = map.project(latlng, zoom);
-    let min = Infinity;
-    for (let i = 1; i < state.path.length; i++) {
-        const a = map.project(state.path[i - 1], zoom);
-        const b = map.project(state.path[i], zoom);
-        const d = L.LineUtil.pointToSegmentDistance(p, a, b);
+    const path = projectedPath();
+    const p = state.map.project(latlng, PROJECT_ZOOM);
+    let min = path.length ? p.distanceTo(path[0]) : Infinity;
+    for (let i = 1; i < path.length; i++) {
+        const d = L.LineUtil.pointToSegmentDistance(p, path[i - 1], path[i]);
         if (d < min) {
             min = d;
         }
     }
-    if (state.path.length === 1) {
-        min = p.distanceTo(map.project(state.path[0], zoom));
-    }
     // pixels at this zoom -> metres
-    const metresPerPixel = 40075016.686 * Math.cos(latlng.lat * Math.PI / 180) / Math.pow(2, zoom + 8);
+    const metresPerPixel = 40075016.686 * Math.cos(latlng.lat * Math.PI / 180) / Math.pow(2, PROJECT_ZOOM + 8);
     return min * metresPerPixel;
+}
+
+function areaFor(bounds) {
+    for (const area of LOCAL_AREAS) {
+        const [south, west, north, east] = area.bbox;
+        if (bounds.getSouth() >= south && bounds.getNorth() <= north &&
+            bounds.getWest() >= west && bounds.getEast() <= east) {
+            return area;
+        }
+    }
+    return null;
+}
+
+function loadLocalArea(area) {
+    if (!localData[area.id]) {
+        localData[area.id] = fetchJsonRetry(area.file, {}, 2, 15000)
+            .catch((error) => {
+                delete localData[area.id];
+                throw error;
+            });
+    }
+    return localData[area.id];
+}
+
+// Download the bundled places for the city on the screen in advance
+function preloadLocalPlaces() {
+    const area = areaFor(L.latLngBounds([state.map.getCenter()]));
+    if (area) {
+        loadLocalArea(area).catch(() => {});
+    }
+}
+
+function routeSearchBounds() {
+    const box = L.latLngBounds(state.path);
+    const padLat = MAX_DISTANCE_FROM_ROUTE / 111320;
+    const padLng = padLat / Math.cos(box.getCenter().lat * Math.PI / 180);
+    return L.latLngBounds(
+        [box.getSouth() - padLat, box.getWest() - padLng],
+        [box.getNorth() + padLat, box.getEast() + padLng]
+    );
+}
+
+// Resolves to [{ latlng, name, address, hours }]
+function getPlaces(type) {
+    const bounds = routeSearchBounds();
+    const area = areaFor(L.latLngBounds(state.path));
+    if (area) {
+        return loadLocalArea(area)
+            .then((data) => (data[type.id] || []).map((row) => ({
+                latlng: L.latLng(row[0], row[1]),
+                name: row[2] || type.fallback,
+                address: row[3] || '',
+                hours: row[4] ? 'Круглосуточно' : ''
+            })))
+            .catch(() => getPlacesFromOverpass(type, bounds));
+    }
+    return getPlacesFromOverpass(type, bounds);
+}
+
+function getPlacesFromOverpass(type, bounds) {
+    // A bounding box query is much lighter for the server than a search along a line;
+    // places too far from the route are filtered out afterwards
+    const bbox = [bounds.getSouth(), bounds.getWest(), bounds.getNorth(), bounds.getEast()]
+        .map((value) => value.toFixed(5)).join(',');
+    const query = `[out:json][timeout:25][bbox:${bbox}];(node${type.filter};way${type.filter};);out center tags 1500;`;
+    return fetchOverpass(query).then((data) => {
+        const places = [];
+        for (const element of data.elements || []) {
+            const lat = element.lat !== undefined ? element.lat : element.center && element.center.lat;
+            const lon = element.lon !== undefined ? element.lon : element.center && element.center.lon;
+            if (lat === undefined || lon === undefined) {
+                continue;
+            }
+            const tags = element.tags || {};
+            places.push({
+                latlng: L.latLng(lat, lon),
+                name: tags.name || tags.brand || type.fallback,
+                address: [tags['addr:street'], tags['addr:housenumber']].filter(Boolean).join(', '),
+                hours: tags.opening_hours === '24/7' ? 'Круглосуточно' : ''
+            });
+        }
+        return places;
+    });
 }
 
 function loadPoi(type, background) {
@@ -858,44 +973,25 @@ function loadPoi(type, background) {
         $('places').hidden = true;
     }
 
-    // A bounding box query is much lighter for the server than a search along a line;
-    // places too far from the route are filtered out below
-    const box = L.latLngBounds(state.path);
-    const padLat = MAX_DISTANCE_FROM_ROUTE / 111320;
-    const padLng = padLat / Math.cos(box.getCenter().lat * Math.PI / 180);
-    const bbox = [
-        (box.getSouth() - padLat).toFixed(5), (box.getWest() - padLng).toFixed(5),
-        (box.getNorth() + padLat).toFixed(5), (box.getEast() + padLng).toFixed(5)
-    ].join(',');
-    const query = `[out:json][timeout:25][bbox:${bbox}];(node${type.filter};way${type.filter};);out center tags 1500;`;
-
-    fetchOverpass(query)
-        .then((data) => {
+    getPlaces(type)
+        .then((places) => {
             if (state.route !== route) {
                 return;
             }
             const start = state.points.a.latlng;
+            const bounds = routeSearchBounds();
             const items = [];
-            for (const element of data.elements || []) {
-                const lat = element.lat !== undefined ? element.lat : element.center && element.center.lat;
-                const lon = element.lon !== undefined ? element.lon : element.center && element.center.lon;
-                if (lat === undefined || lon === undefined) {
+            for (const place of places) {
+                if (!bounds.contains(place.latlng)) {
                     continue;
                 }
-                const tags = element.tags || {};
-                const latlng = L.latLng(lat, lon);
-                const fromRoute = distanceToRoute(latlng);
+                const fromRoute = distanceToRoute(place.latlng);
                 if (fromRoute > MAX_DISTANCE_FROM_ROUTE) {
                     continue;
                 }
-                items.push({
-                    latlng: latlng,
-                    name: tags.name || tags.brand || type.fallback,
-                    address: [tags['addr:street'], tags['addr:housenumber']].filter(Boolean).join(', '),
-                    hours: tags.opening_hours === '24/7' ? 'Круглосуточно' : '',
-                    fromStart: latlng.distanceTo(start),
-                    fromRoute: fromRoute
-                });
+                place.fromRoute = fromRoute;
+                place.fromStart = place.latlng.distanceTo(start);
+                items.push(place);
             }
             items.sort((x, y) => x.fromStart - y.fromStart);
             const shown = items.slice(0, MAX_PLACES_SHOWN);
