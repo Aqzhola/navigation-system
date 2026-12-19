@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+    <title>Navigation System</title>
+    <meta name="theme-color" content="#0f172a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Навигатор">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" href="icons/icon-180.png">
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+    <link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin>
+    <link rel="preconnect" href="https://router.project-osrm.org" crossorigin>
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css?v=1.9.4">
+    <link rel="stylesheet" href="styles.css?v=5">
+    <script>
+        // Apply the saved theme before the first paint to avoid a flash
+        (function () {
+            var saved = localStorage.getItem('theme');
+            var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+            if (dark) document.documentElement.classList.add('dark');
+        })();
+    </script>
+</head>
+<body>
+    <div id="map" aria-label="Карта"></div>
+
+    <!-- Route inputs -->
+    <header class="topbar">
+        <div class="card route-card">
+            <div class="field">
+                <span class="pin-dot a">A</span>
+                <input id="from" type="search" placeholder="Откуда" autocomplete="off" enterkeyhint="search">
+                <button class="icon-btn" id="from-locate" title="Моё местоположение" aria-label="Моё местоположение">
+                    <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm9 3h-2.07A7 7 0 0 0 13 5.07V3h-2v2.07A7 7 0 0 0 5.07 11H3v2h2.07A7 7 0 0 0 11 18.93V21h2v-2.07A7 7 0 0 0 18.93 13H21v-2zm-9 6a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>
+                </button>
+            </div>
+            <div class="divider"></div>
+            <div class="field">
+                <span class="pin-dot b">B</span>
+                <input id="to" type="search" placeholder="Куда едем?" autocomplete="off" enterkeyhint="search">
+                <button class="icon-btn" id="swap" title="Поменять местами" aria-label="Поменять местами">
+                    <svg viewBox="0 0 24 24"><path d="M7 3 3 7h3v7h2V7h3L7 3zm10 7h-2v7h-3l4 4 4-4h-3v-7z"/></svg>
+                </button>
+            </div>
+        </div>
+        <ul id="suggestions" class="card suggestions" hidden></ul>
+    </header>
+
+    <!-- Floating buttons -->
+    <div class="fabs">
+        <button class="fab" id="theme-btn" title="Дневной / ночной режим" aria-label="Дневной или ночной режим">
+            <svg class="icon-moon" viewBox="0 0 24 24"><path d="M12.3 22A10 10 0 0 1 9.6 2.4a1 1 0 0 1 1.2 1.3 8 8 0 0 0 9.5 9.5 1 1 0 0 1 1.3 1.2A10 10 0 0 1 12.3 22z"/></svg>
+            <svg class="icon-sun" viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM11 1h2v3h-2zm0 19h2v3h-2zM3.5 4.9l1.4-1.4 2.1 2.1-1.4 1.4zm13.5 13.5 1.4-1.4 2.1 2.1-1.4 1.4zM1 11h3v2H1zm19 0h3v2h-3zM3.5 19.1l2.1-2.1 1.4 1.4-2.1 2.1zM17 5.6l2.1-2.1 1.4 1.4-2.1 2.1z"/></svg>
+        </button>
+        <button class="fab" id="locate-btn" title="Где я" aria-label="Показать моё местоположение">
+            <svg viewBox="0 0 24 24"><path d="M21 3 3 10.5v1l7 2.5 2.5 7h1L21 3z"/></svg>
+        </button>
+    </div>
+
+    <!-- Bottom sheet -->
+    <section id="sheet" class="sheet">
+        <button class="handle" id="sheet-handle" aria-label="Свернуть или развернуть панель"><span></span></button>
+
+        <div id="sheet-hint" class="hint">
+            <strong>Куда поедем?</strong>
+            <span>Введите адрес или нажмите на карту: первая точка — откуда, вторая — куда.</span>
+        </div>
+
+        <div id="sheet-loading" class="hint" hidden>
+            <div class="spinner"></div>
+            <span>Строим маршрут…</span>
+        </div>
+
+        <div id="sheet-route" hidden>
+            <div class="summary">
+                <div>
+                    <div class="eta"><span id="sum-time">—</span></div>
+                    <div class="meta"><span id="sum-dist">—</span> · прибытие <span id="sum-arrival">—</span></div>
+                </div>
+            </div>
+            <div class="note">Время без учёта пробок</div>
+
+            <div class="chips" id="poi-chips"></div>
+
+            <div class="actions">
+                <button class="btn" id="steps-btn">
+                    <svg viewBox="0 0 24 24"><path d="M4 5h2v2H4zm4 0h12v2H8zM4 11h2v2H4zm4 0h12v2H8zm-4 6h2v2H4zm4 0h12v2H8z"/></svg>
+                    Шаги
+                </button>
+                <button class="btn primary" id="navi-btn">
+                    <svg viewBox="0 0 24 24"><path d="M21 3 3 10.5v1l7 2.5 2.5 7h1L21 3z"/></svg>
+                    Навигатор
+                </button>
+                <button class="btn" id="reset-btn">
+                    <svg viewBox="0 0 24 24"><path d="M18.3 5.7 16.9 4.3 12 9.2 7.1 4.3 5.7 5.7 10.6 10.6 5.7 15.5l1.4 1.4 4.9-4.9 4.9 4.9 1.4-1.4-4.9-4.9z"/></svg>
+                    Сброс
+                </button>
+            </div>
+
+            <div id="navi-menu" class="navi-menu" hidden>
+                <a id="navi-yandex" class="btn" href="#">Яндекс Навигатор</a>
+                <a id="navi-google" class="btn" href="#" target="_blank" rel="noopener">Google Maps</a>
+            </div>
+
+            <ol id="steps" class="steps" hidden></ol>
+            <ul id="places" class="places" hidden></ul>
+        </div>
+    </section>
+
+    <div id="toast" class="toast" role="status" hidden></div>
+
+    <script src="vendor/leaflet/leaflet.js?v=1.9.4"></script>
+    <script src="script.js?v=6"></script>
+</body>
+</html>

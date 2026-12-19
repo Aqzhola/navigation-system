@@ -1,0 +1,28 @@
+{
+ "updated": "2026-12-18",
+ "source": "OpenStreetMap contributors, ODbL",
+ "areas": [
+  {
+   "id": "astana",
+   "name": "Астана",
+   "bbox": [
+    50.95,
+    71.15,
+    51.32,
+    71.75
+   ],
+   "file": "data/places-astana.json"
+  },
+  {
+   "id": "almaty",
+   "name": "Алматы",
+   "bbox": [
+    43.1,
+    76.7,
+    43.42,
+    77.15
+   ],
+   "file": "data/places-almaty.json"
+  }
+ ]
+}
